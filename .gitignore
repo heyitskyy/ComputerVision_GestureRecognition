@@ -4,24 +4,12 @@ __pycache__/
 .venv/
 venv/
 
-# Large notebook outputs (14 MB embedded images) - notebook source tetap di-push
-# Jika ingin versi lengkap dengan output, hapus baris di bawah
-Hand Gesture Recognition (1).ipynb
-
-# Dataset rekaman (bisa sangat besar)
-DirSimpan/
-datasetHands/
-ImageData/
-
 # LaTeX build artifacts
 *.aux
 *.log
 *.out
 *.synctex.gz
 *.toc
-
-# Model weights (opsional: hapus baris ini jika ingin menyertakan)
-Weight.h5
 
 # OS
 Thumbs.db
