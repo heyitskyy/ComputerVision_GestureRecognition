@@ -1,0 +1,445 @@
+\include{init} 
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\newcommand{\Judul}{Implementasi Sistem Pengenalan Gestur Berbasis MediaPipe Pose, MediaPipe Hands, dan LSTM}
+\newcommand{\Nama}{Dr. Eko Mulyanto Yuniarno\\Dep. Teknik Komputer FTEIC ITS}
+\newcommand{\Head}{Pengenalan Gestur: MediaPipe dan LSTM}
+\newcommand{\Foot}{Dr. Eko Mulyanto Yuniarno. Teknik Komputer ITS}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\include{HeaderFooter} 
+
+\begin{document}
+\maketitle
+\tableofcontents$ $
+\newpage
+
+\section{Pendahuluan}
+Laporan ini mendokumentasikan implementasi sistem pengenalan gestur
+berbasis pembelajaran mesin sebagaimana tersaji pada notebook
+\textit{Hand Gesture Recognition (1).ipynb}. Sistem menerima masukan video
+dari webcam, mendeteksi landmark tubuh dan tangan dengan MediaPipe,
+menyusun fitur ternormalisasi berdimensi 88 untuk setiap frame, kemudian
+mengklasifikasikan sekuens fitur tersebut menggunakan model \textit{Long
+Short-Term Memory} (LSTM) dua tumpukan. Seluruh tahap diintegrasikan
+dalam satu aplikasi menu berbasis Pygame yang mencakup perekaman data,
+pelatihan model, penyuntingan daftar kelas, dan klasifikasi real-time.
+
+Laporan disusun mengikuti sembilan tahapan implementasi. Setiap tahap
+menyertakan ilustrasi beserta penjelasan teknis, dan laporan diakhiri
+dengan bagian hasil, pembahasan, serta kesimpulan.
+
+\section{Langkah 1: Persiapan Lingkungan Kerja}
+
+\begin{center}
+	\includegraphics[width=0.85\linewidth]{Image/fig01_environment.png}
+	\captionof{figure}{Struktur lingkungan kerja implementasi}
+	\label{fig:environment}
+\end{center}
+
+Seluruh kode dijalankan pada lingkungan virtual \texttt{.venv} dengan
+Python 3.11.9. Versi pustaka ditetapkan secara tetap (\textit{pinned})
+agar saling kompatibel, dengan pertimbangan sebagai berikut:
+\begin{enumerate}
+	\item \texttt{mediapipe==0.10.21}: kode menggunakan \textit{legacy}
+	      MediaPipe \textit{Solutions API} (\texttt{mp.solutions.pose} dan
+	      \texttt{mp.solutions.hands}) yang hanya tersedia hingga versi
+	      0.10.21 dan dihapus mulai versi 0.10.30.
+	\item \texttt{tensorflow==2.18.*}: dicocokkan dengan versi
+	      \texttt{protobuf} yang dibutuhkan MediaPipe, sedangkan
+	      \texttt{ml\_dtypes} dan \texttt{numpy<2} mencegah galat atribut
+	      \texttt{float8\_e3m4} pada NumPy 2.
+	\item OpenCV terpasang otomatis bersama MediaPipe
+	      (\texttt{opencv-contrib-python}); \texttt{opencv-python} tidak
+	      dipasang terpisah karena versi terbarunya membutuhkan NumPy 2
+	      yang bertentangan dengan MediaPipe 0.10.21.
+	\item \texttt{scikit-learn} untuk pemisahan data latih dan validasi,
+	      serta \texttt{pygame} untuk antarmuka menu aplikasi.
+\end{enumerate}
+
+Verifikasi akhir menunjukkan seluruh pustaka dapat diimpor tanpa galat,
+yaitu MediaPipe 0.10.21, TensorFlow 2.18.1, NumPy 1.26.4,
+scikit-learn 1.9.1, dan pygame 2.6.1. Karena sel-sel kamera membuka
+jendela desktop (\texttt{cv2.imshow} dan Pygame), notebook dijalankan
+pada komputer lokal, bukan pada lingkungan komputasi awan.
+
+\section{Langkah 2: Konsep Gestur dan Alur Sistem}
+
+\begin{center}
+	\includegraphics[width=0.9\linewidth]{Image/fig02_pipeline.png}
+	\captionof{figure}{Alur pipeline pengenalan gestur}
+	\label{fig:pipeline}
+\end{center}
+
+\bx{Gestur}{Gerakan tubuh yang disengaja untuk menyampaikan makna
+tertentu; merupakan bentuk komunikasi nonverbal yang tidak bergantung
+pada bahasa lisan maupun tulisan.}
+
+Dalam ranah penglihatan komputer, gerakan tubuh direpresentasikan sebagai
+sekuens temporal fitur pose yang diturunkan dari landmark 2D/3D, sudut
+sendi, atau trayektori sendi pada frame-frame berturut-turut. Alur
+pengenalan gestur pada notebook ini terdiri atas empat tahap:
+\begin{enumerate}
+	\item perekaman sekuens citra gestur dari webcam,
+	\item estimasi pose, yaitu deteksi landmark tubuh (MediaPipe Pose)
+	      dan tangan (MediaPipe Hands),
+	\item ekstraksi fitur gestur berdimensi 88 per frame, dan
+	\item klasifikasi gestur oleh model LSTM menjadi label kelas
+	      (misalnya \textit{left}, \textit{right}, \textit{up},
+	      \textit{down}, \textit{neutral}).
+\end{enumerate}
+
+\section{Langkah 3: Deteksi Pose dan Tangan dengan MediaPipe}
+
+\begin{center}
+	\includegraphics[width=0.75\linewidth]{Image/fig03_classes.png}
+	\captionof{figure}{Contoh kelas gestur: kiri, kanan, atas, bawah, dan netral}
+	\label{fig:classes}
+\end{center}
+
+Program contoh membuka webcam, menjalankan MediaPipe Pose (33 landmark
+tubuh; \texttt{model\_complexity} = 1) dan MediaPipe Hands (maksimum dua
+tangan, 21 landmark per tangan) pada setiap frame, kemudian menggambar
+kerangka tubuh dan tangan pada jendela keluaran. Hal-hal penting pada
+implementasi:
+\begin{itemize}
+	\item setiap frame dicerminkan horizontal (\texttt{cv2.flip})
+	      sehingga tampilan menyerupai cermin dan interaksi pengguna
+	      terasa alami;
+	\item konversi BGR ke RGB dilakukan sebelum pemanggilan
+	      \texttt{process()} karena MediaPipe memakai format RGB;
+	\item ambang deteksi dan pelacakan ditetapkan 0{,}5 sebagai kompromi
+	      antara kecepatan dan akurasi untuk penggunaan real-time;
+	\item program dihentikan dengan tombol \textsc{esc}, dan backend
+	      kamera \texttt{cv2.CAP\_DSHOW} digunakan karena implementasi
+	      berjalan pada Windows.
+\end{itemize}
+
+\section{Langkah 4: Ekstraksi Koordinat Landmark}
+
+\begin{center}
+	\includegraphics[width=0.55\linewidth]{Image/fig04_handlandmarks.png}
+	\captionof{figure}{Landmark tangan MediaPipe: 21 titik dengan penomoran baku}
+	\label{fig:handlm}
+\end{center}
+
+Pada tahap ini, koordinat 2D diekstrak dari keluaran MediaPipe.
+Landmark diberikan dalam koordinat ternormalisasi
+$(lm_x, lm_y) \in [0,1]$ dan dikonversi ke koordinat piksel dengan
+\begin{equation*}
+	pixel_x = lm_x \times W, \qquad pixel_y = lm_y \times H
+\end{equation*}
+dengan $W \times H$ adalah ukuran frame, sehingga diperoleh landmark
+tubuh $B_i$ serta landmark tangan $HL_i$ dan $HR_i$. Indeks yang
+relevan bagi tahap berikutnya dirangkum pada Tabel~\ref{tab:indeks}.
+
+\begin{center}
+\begin{tabular}{ccl}
+\toprule
+Indeks & Landmark & Kegunaan \\
+\midrule
+0 (tangan)  & pergelangan tangan & titik asal translasi \\
+5 (tangan)  & pangkal jari telunjuk & panjang referensi telapak \\
+11, 12 (tubuh) & bahu kiri dan kanan & lebar bahu referensi $R$ \\
+15, 16 (tubuh) & pergelangan tangan kiri dan kanan & ujung vektor lengan \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Indeks landmark yang digunakan pada perancangan fitur}
+\label{tab:indeks}
+\end{center}
+
+Sel pada notebook ini mencetak koordinat seluruh 33 landmark tubuh dan
+21 landmark per tangan untuk setiap frame, sehingga cukup dijalankan
+beberapa detik untuk keperluan verifikasi.
+
+\section{Langkah 5: Ekstraksi dan Normalisasi Fitur 88 Dimensi}
+
+\begin{center}
+	\includegraphics[width=0.95\linewidth]{Image/fig05_fitur88.png}
+	\captionof{figure}{Komposisi vektor fitur per frame (total 88 dimensi)}
+	\label{fig:fitur88}
+\end{center}
+
+Setiap frame diringkas menjadi vektor fitur
+$F \in \mathds{R}^{88}$ yang invarian terhadap posisi tubuh dalam citra
+dan jarak tubuh dari kamera. Prosesnya terdiri atas dua bagian.
+
+\textbf{Fitur tangan.} Untuk setiap tangan, landmark digeser agar
+pergelangan tangan menjadi titik asal (translasi), kemudian dibagi
+panjang telapak, yaitu jarak pergelangan ke pangkal jari telunjuk
+(normalisasi skala):
+\begin{equation*}
+	HL' = \frac{HL - HL_0}{\|HL_5 - HL_0\|_2},
+	\qquad
+	HR' = \frac{HR - HR_0}{\|HR_5 - HR_0\|_2}.
+\end{equation*}
+Kedua vektor berukuran $21 \times 2$ sehingga menyumbang 42 nilai per
+tangan. Apabila sebuah tangan tidak terdeteksi atau panjang referensinya
+terlalu kecil, seluruh 42 nilai tangan tersebut diisi nol agar jumlah
+fitur tetap konsisten antarframe.
+
+\textbf{Fitur lengan.} Vektor dari bahu ke pergelangan tangan pada sisi
+yang sama, dinormalisasi dengan lebar bahu
+$R = \|B_{12} - B_{11}\|_2$:
+\begin{equation*}
+	DL = \frac{B_{16} - B_{12}}{R},
+	\qquad
+	DR = \frac{B_{15} - B_{11}}{R},
+\end{equation*}
+masing-masing dua nilai. Vektor fitur akhir diperoleh dengan
+penggabungan (konkatenasi)
+\begin{equation*}
+	F = \operatorname{flatten}(HL') \,\Vert\, DL \,\Vert\,
+	    \operatorname{flatten}(HR') \,\Vert\, DR,
+\end{equation*}
+yaitu $42 + 2 + 42 + 2 = 88$ dimensi. Perlu dicatat bahwa karena frame
+dicerminkan sementara MediaPipe Pose menamai sisi tubuh pada citra tak
+tercermin, $DL$ dan $HL'$ sama-sama menggambarkan sisi kiri pengguna,
+demikian pula $DR$ dan $HR'$ untuk sisi kanan. Fungsi
+\texttt{extract\_features()} diuji melalui demo webcam yang mencetak
+delapan nilai pertama $F$ pada setiap frame.
+
+\section{Langkah 6: Akuisisi Dataset Gestur melalui Webcam}
+
+\begin{center}
+	\includegraphics[width=0.47\linewidth]{Image/fig06_sampleA1.jpg}\hfill
+	\includegraphics[width=0.47\linewidth]{Image/fig07_sampleA2.jpg}
+	\captionof{figure}{Contoh frame hasil perekaman kelas A: (kiri) frame awal
+	sekuens; (kanan) frame pada pertengahan sekuens}
+	\label{fig:sampleA}
+\end{center}
+
+Fungsi \texttt{CreateDataset(dataset\_dir, class\_name, num\_files)}
+merekam citra untuk satu kelas gestur dengan mesin status tiga fase:
+\begin{enumerate}
+	\item \textbf{hitung mundur} (5 detik) untuk persiapan pengguna;
+	\item \textbf{perekaman}: frame dicerminkan, overlay landmark
+	      digambar pada jendela tampilan, dan frame asli disimpan sebagai
+	      berkas JPEG secara terus-menerus hingga \texttt{num\_files}
+	      tercapai;
+	\item \textbf{penyelesaian} (3 detik) sebelum jendela ditutup.
+\end{enumerate}
+Proses dapat dibatalkan kapan pun dengan tombol \textsc{esc}. Setiap
+pemanggilan menghasilkan satu sekuens pada direktori
+\texttt{dataset\_dir/class\_name/<penanda waktu>}. Karena frame disimpan
+tanpa jeda, perekaman 60 frame hanya memerlukan waktu beberapa detik.
+
+Pada implementasi ini, pemanggilan
+\texttt{CreateDataset("DirSimpan", "A", 60)} menghasilkan 60 berkas JPEG
+pada satu sekuens dengan penanda waktu \texttt{261208232241955} di dalam
+direktori kelas \texttt{DirSimpan/A/}. Untuk
+memperoleh sampel latih yang memadai, fungsi ini dipanggil beberapa kali
+per kelas.
+
+\section{Langkah 7: Pemuatan Dataset}
+
+\begin{center}
+	\includegraphics[width=0.8\linewidth]{Image/fig08_dataset.png}
+	\captionof{figure}{Struktur direktori dataset dan keluaran \texttt{LoadDataset()}}
+	\label{fig:dataset}
+\end{center}
+
+Fungsi \texttt{LoadDataset(dataset\_dir, class\_list)} membaca struktur
+direktori hasil \texttt{CreateDataset()} dan membangun dataset pada
+tingkat sekuens. Setiap subdirektori berpenanda waktu di dalam satu kelas
+diperlakukan sebagai satu sekuens gerakan. Setiap citra pada sekuens
+dimuat, diolah dengan \texttt{draw\_landmarks()} dan
+\texttt{extract\_features()} menjadi vektor 88 dimensi, kemudian
+disusun menjadi matriks sekuens berukuran $(T_k, 88)$. Keluaran fungsi
+adalah \texttt{LX}, yaitu kumpulan $N$ sekuens fitur, dan \texttt{Ly},
+yaitu matriks label \textit{one-hot} berukuran $(N, M)$ dengan $M$
+jumlah kelas. Sebagai contoh, pemanggilan dengan
+\texttt{class\_list = ["A"]} menghasilkan satu sekuens dengan
+\texttt{LX[0]} berukuran $(60, 88)$.
+
+\section{Langkah 8: Arsitektur Model LSTM}
+
+\begin{center}
+	\includegraphics[width=0.7\linewidth]{Image/fig09_lstm.png}
+	\captionof{figure}{Arsitektur model LSTM dua tumpukan untuk klasifikasi gestur}
+	\label{fig:lstm}
+\end{center}
+
+Pengklasifikasi memakai \textit{stacked LSTM}, yaitu arsitektur jaringan
+saraf rekuren dengan gerbang memori yang mampu menyimpan dan membuang
+informasi secara selektif sehingga menangkap dependensi temporal jangka
+pendek maupun panjang pada sekuens fitur gestur. Konfigurasi lapisan
+dirangkum pada Tabel~\ref{tab:lstm}.
+
+\begin{center}
+\begin{tabular}{cllc}
+\toprule
+No & Lapisan & Konfigurasi & Keluaran \\
+\midrule
+1 & Masukan   & \texttt{(NumFrames, 88)} & sekuens fitur per frame \\
+2 & LSTM 1    & 128 unit, \texttt{return\_sequences=True} & \texttt{(NumFrames, 128)} \\
+3 & Dropout 1 & 0{,}3 & \texttt{(NumFrames, 128)} \\
+4 & LSTM 2    & 64 unit, \texttt{return\_sequences=True} & \texttt{(NumFrames, 64)} \\
+5 & Dropout 2 & 0{,}3 & \texttt{(NumFrames, 64)} \\
+6 & Dense     & \texttt{NClass}, aktivasi \textit{softmax} & \texttt{(NumFrames, NClass)} \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Konfigurasi lapisan model LSTM}
+\label{tab:lstm}
+\end{center}
+
+Lapisan LSTM pertama (128 unit) mempelajari pola temporal tingkat
+rendah berupa dinamika lokal antarframe dan menyandikannya ke
+representasi berdimensi lebih tinggi. Lapisan LSTM kedua (64 unit)
+merangkum representasi tersebut menjadi pola temporal tingkat tinggi.
+Lapisan \textit{dropout} sebesar 0{,}3 ditempatkan setelah setiap lapisan
+LSTM untuk meredam \textit{overfitting} pada dataset berukuran kecil.
+Probabilitas kelas dihitung oleh lapisan \textit{softmax} pada setiap
+langkah waktu sehingga status klasifikasi dapat dipantau sepanjang
+sekuens.
+
+\section{Langkah 9: Program Lengkap dan Klasifikasi Real-Time}
+
+\begin{center}
+	\includegraphics[width=0.32\linewidth]{Image/fig10_menu1.png}\hfill
+	\includegraphics[width=0.32\linewidth]{Image/fig11_menu2.png}\hfill
+	\includegraphics[width=0.32\linewidth]{Image/fig12_menu3.png}
+	\captionof{figure}{Tangkapan layar program lengkap: (kiri) menu utama;
+	(tengah) status pelatihan model; (kanan) klasifikasi real-time}
+	\label{fig:menu}
+\end{center}
+
+Sel terakhir notebook merupakan program mandiri yang tidak bergantung
+pada sel sebelumnya dan menggabungkan seluruh tahap ke dalam satu
+antarmuka menu Pygame, sebagaimana dirangkum pada
+Tabel~\ref{tab:menu}.
+
+\begin{center}
+\begin{tabular}{c>{\raggedright\arraybackslash}l>{\raggedright\arraybackslash}p{9cm}}
+\toprule
+Tombol & Menu & Fungsi \\
+\midrule
+\texttt{1} & Rekam dataset & Memilih kelas dengan tombol angka; satu rekaman
+menyimpan satu sekuens 90 frame (\texttt{SEQUENCE\_LENGTH\_T = 90}) berupa
+berkas \texttt{.jpg} dan \texttt{.csv} (88 fitur) pada direktori
+\texttt{ImageData/<kelas>/<penanda waktu>/}. \\
+\texttt{2} & Latih model & Memuat seluruh sekuens, melatih LSTM selama
+30 epoch, menampilkan progres pelatihan, dan menyimpan model ke
+\texttt{lstm\_gesture\_model.h5}. \\
+\texttt{3} & Sunting kelas & Menambah kelas (tombol \texttt{+}) atau
+menghapus kelas terakhir (\texttt{DEL}); daftar kelas disimpan pada
+\texttt{classes.txt}. \\
+\texttt{4} & Klasifikasi live & Mengklasifikasi 90 frame terakhir dari
+webcam setiap 5 frame. \\
+\texttt{5}/\textsc{esc} & Keluar & Menutup program. \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Fungsi menu pada program lengkap}
+\label{tab:menu}
+\end{center}
+
+Pelatihan dijalankan pada utas terpisah sehingga jendela tetap responsif
+menampilkan status epoch, \textit{loss}, akurasi, dan validasi melalui
+\textit{callback} Keras. Alur kerja yang dianjurkan: menyunting daftar
+kelas, merekam minimal lima sekuens per kelas, melakukan pelatihan,
+kemudian menjalankan klasifikasi real-time. Apabila total sekuens kurang
+dari sepuluh atau 20\% data lebih sedikit daripada jumlah kelas, data
+latih sekaligus dipakai sebagai data validasi sehingga nilai
+\texttt{val\_acc} tidak merepresentasikan skor validasi yang sesungguhnya.
+
+\section{Hasil dan Pembahasan}
+
+\subsection{Hasil}
+
+\textbf{Lingkungan kerja.} Seluruh pustaka terpasang dan terverifikasi
+kompatibel pada lingkungan virtual \texttt{.venv}, yaitu MediaPipe
+0.10.21, TensorFlow 2.18.1, OpenCV, NumPy 1.26.4, scikit-learn 1.9.1,
+dan pygame 2.6.1.
+
+\textbf{Akuisisi dataset.} Perekaman
+\texttt{CreateDataset("DirSimpan", "A", 60)} berjalan stabil dan
+menghasilkan sekuens utuh berisi 60 frame pada direktori
+\texttt{DirSimpan/A/261208232241955/}. Pipeline webcam, pencerminan
+frame, dan penyimpanan JPEG berfungsi sebagaimana mestinya.
+
+\textbf{Validasi ujung-ke-ujung.} Sebagai bukti bahwa alur
+``dataset -- pelatihan -- klasifikasi real-time'' bekerja, dilakukan
+eksperimen pembanding berbasis CNN pada proyek yang sama, yaitu pada
+notebook \textit{H23PoseMediaPipe} \textit{new.ipynb}. Eksperimen
+melatih CNN pada 40
+citra tangan (20 kelas \textit{Left} dan 20 kelas \textit{Right})
+selama 10 epoch dengan riwayat pelatihan pada Tabel~\ref{tab:cnn}.
+Model tersimpan sebagai \texttt{Weight.h5} dan berhasil dimuat kembali
+untuk klasifikasi real-time dari webcam.
+
+\begin{center}
+\begin{tabular}{crr}
+\toprule
+Epoch & Akurasi latih & Loss \\
+\midrule
+1 & 0{,}2000 & 0{,}6587 \\
+2 & 1{,}0000 & 0{,}1043 \\
+3 & 1{,}0000 & 7{,}50$\times 10^{-4}$ \\
+4 & 1{,}0000 & 6{,}79$\times 10^{-7}$ \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Riwayat pelatihan CNN pada eksperimen pembanding}
+\label{tab:cnn}
+\end{center}
+
+\subsection{Pembahasan}
+
+Normalisasi fitur merupakan kunci keberhasilan metode ini. Translasi
+dengan pergelangan tangan sebagai titik asal dan pembagian dengan panjang
+referensi membuat fitur tidak bergantung pada posisi tangan dalam citra
+maupun jaraknya dari kamera; normalisasi lebar bahu berperan serupa untuk
+vektor lengan. Tanpa normalisasi, model berisiko menghafal posisi tubuh,
+bukan bentuk gerakannya.
+
+Penamaan sisi tubuh perlu diperhatikan karena efek pencerminan frame.
+MediaPipe Pose menamai sisi tubuh seolah-olah citra tidak dicerminkan,
+sehingga landmark ``right'' pada frame cermin justru milik sisi kiri
+pengguna. Penamaan ini konsisten sepanjang implementasi sehingga tidak
+menimbulkan galat, selama aturan yang sama dipakai pada saat pelatihan
+dan inferensi.
+
+Akurasi 1{,}0 pada Tabel~\ref{tab:cnn} perlu ditafsirkan dengan hati-hati.
+Dataset eksperimen hanya terdiri atas dua kelas dengan 20 citra per kelas
+tanpa data uji terpisah, sehingga nilai tersebut adalah akurasi latih
+yang mengindikasikan kecocokan fitur, bukan generalisasi. Ketentuan
+serupa berlaku pada program LSTM: dengan total sekuens kurang dari sepuluh,
+data latih dipakai juga sebagai data validasi sehingga \texttt{val\_acc}
+bukan skor validasi yang sesungguhnya. Untuk enam kelas, minimal lima
+sekuens per kelas (30 sekuens total) diperlukan agar pembagian 80/20
+menjadi nyata.
+
+Kondisi terkini implementasi: pada pipeline LSTM baru satu kelas (kelas
+A) dengan satu sekuens (60 frame) yang terekam, sehingga pelatihan
+multi-kelas yang bermakna belum dapat dilakukan. Struktur program, fitur,
+dan model telah siap; kebutuhan utama adalah penambahan data. Keterbatasan
+teknis yang perlu dicatat: MediaPipe \textit{Solutions API} bersifat
+\textit{legacy} (wajib versi tidak lebih baru dari 0.10.21, Python
+3.9--3.12); format penyimpanan model \texttt{.h5} dianggap usang oleh
+Keras dan disarankan bermigrasi ke format \texttt{.keras}; serta program
+kamera mensyaratkan eksekusi pada komputer lokal karena membuka jendela
+\texttt{cv2.imshow} dan Pygame.
+
+\section{Kesimpulan}
+
+Notebook \textit{Hand Gesture Recognition (1).ipynb} mengimplementasikan
+pipeline pengenalan gestur yang lengkap dan dapat dijalankan: perekaman
+webcam, deteksi landmark MediaPipe Pose dan Hands, ekstraksi fitur 88
+dimensi ternormalisasi, penyusunan dataset sekuens, klasifikasi dengan
+LSTM dua tumpukan, hingga aplikasi menu Pygame untuk perekaman data,
+pelatihan, penyuntingan kelas, dan klasifikasi real-time.
+
+Hasil implementasi menunjukkan lingkungan kerja berjalan stabil,
+akuisisi dataset berhasil menghasilkan sekuens 60 frame untuk kelas A,
+dan alur ujung-ke-ujung tervalidasi oleh eksperimen pembanding berbasis
+CNN yang mencapai akurasi latih 1{,}0 pada dua kelas dengan model yang
+tersimpan sebagai \texttt{Weight.h5} untuk klasifikasi real-time.
+
+Sebagai pengembangan lanjutan, direkomendasikan: (1) merekam minimal lima
+sekuens per kelas untuk beberapa kelas gestur agar pembagian
+latih--validasi 80/20 menjadi nyata; (2) menambah variasi rekaman berupa
+posisi, jarak, sudut, pencahayaan, dan subjek yang berbeda agar model
+generalis; (3) memantau metrik pada data uji terpisah, bukan sekadar
+akurasi latih; (4) bermigrasi ke format \texttt{.keras} dan MediaPipe
+\textit{Tasks API} ketika \textit{legacy Solutions API} tidak lagi
+tersedia; serta (5) mengukur latensi inferensi per frame apabila pipeline
+akan dijalankan pada perangkat tepi.
+
+\end{document}

@@ -1,0 +1,6 @@
+up
+down
+left
+right
+stop
+neutral
